@@ -47,21 +47,19 @@
           <p class="muted">口令会通过请求头发送到你的 Pages Function 进行校验，不会硬编码在网页中。</p>
         </div>
 
-        <form id="unlock-form" class="unlock-form">
+        <form id="unlock-form" class="unlock-form" autocomplete="off">
           <label class="field">
             <span class="field-label">访问口令（PASSCODE）</span>
-            <div class="passcode-input-wrap">
-              <input
-                id="passcode-input"
-                type="password"
-                autocomplete="current-password"
-                placeholder="请输入你在 Cloudflare 环境变量中设置的口令"
-                required
-              />
-              <button id="toggle-passcode-btn" type="button" class="btn btn-ghost btn-sm">
-                显示
-              </button>
-            </div>
+            <input
+              id="passcode-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="请输入你在 Cloudflare 环境变量中设置的口令"
+              required
+            />
           </label>
 
           <label class="checkbox-row">

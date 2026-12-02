@@ -243,13 +243,7 @@ button {
   font-weight: 600;
 }
 
-.passcode-input-wrap {
-  display: flex;
-  gap: 8px;
-}
-
 input[type="text"],
-input[type="password"],
 input[type="search"],
 textarea {
   width: 100%;

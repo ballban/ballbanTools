@@ -36,7 +36,6 @@
     lockSection: document.getElementById("lock-section"),
     unlockForm: document.getElementById("unlock-form"),
     passcodeInput: document.getElementById("passcode-input"),
-    togglePasscodeBtn: document.getElementById("toggle-passcode-btn"),
     rememberCheckbox: document.getElementById("remember-checkbox"),
     lockError: document.getElementById("lock-error"),
     unlockBtn: document.getElementById("unlock-btn"),
@@ -561,12 +560,6 @@
   }
 
   function bindEvents() {
-    els.togglePasscodeBtn.addEventListener("click", () => {
-      const hidden = els.passcodeInput.type === "password";
-      els.passcodeInput.type = hidden ? "text" : "password";
-      els.togglePasscodeBtn.textContent = hidden ? "隐藏" : "显示";
-    });
-
     els.unlockForm.addEventListener("submit", (event) => {
       event.preventDefault();
       const passcode = els.passcodeInput.value;
