@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="基于 Cloudflare Pages Functions + D1 的个人云端字符串记事本，支持口令解锁、增删改查和一键复制。"
+    />
+    <title>Cloud Notepad · 云端记事本</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <div class="topbar-title-group">
+          <a class="back-link" href="../">← 返回工具首页</a>
+          <div class="title-row">
+            <h1>Cloud Notepad</h1>
+            <span class="badge">D1 云端同步</span>
+          </div>
+          <p class="subtitle">跨设备保存、编辑、搜索和一键复制你的常用字符串与笔记。</p>
+        </div>
+
+        <div id="session-actions" class="session-actions" hidden>
+          <span id="sync-status" class="sync-pill" role="status" aria-live="polite">已同步</span>
+          <button id="refresh-btn" type="button" class="btn btn-secondary">刷新</button>
+          <button id="export-btn" type="button" class="btn btn-secondary">导出 JSON</button>
+          <button id="lock-btn" type="button" class="btn btn-ghost">锁定</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <section id="setup-banner" class="panel setup-banner" hidden>
+        <h2>还需要完成 Cloudflare 后台配置</h2>
+        <p id="setup-summary" class="muted">
+          当前后端尚未就绪，请按下面步骤检查 Cloudflare Pages 设置：
+        </p>
+        <ul id="setup-checklist" class="setup-checklist"></ul>
+      </section>
+
+      <section id="lock-section" class="panel lock-panel" aria-labelledby="lock-heading">
+        <div class="lock-header">
+          <p class="eyebrow">PRIVATE WORKSPACE</p>
+          <h2 id="lock-heading">输入口令解锁记事本</h2>
+          <p class="muted">口令会通过请求头发送到你的 Pages Function 进行校验，不会硬编码在网页中。</p>
+        </div>
+
+        <form id="unlock-form" class="unlock-form">
+          <label class="field">
+            <span class="field-label">访问口令（PASSCODE）</span>
+            <div class="passcode-input-wrap">
+              <input
+                id="passcode-input"
+                type="password"
+                autocomplete="current-password"
+                placeholder="请输入你在 Cloudflare 环境变量中设置的口令"
+                required
+              />
+              <button id="toggle-passcode-btn" type="button" class="btn btn-ghost btn-sm">
+                显示
+              </button>
+            </div>
+          </label>
+
+          <label class="checkbox-row">
+            <input id="remember-checkbox" type="checkbox" checked />
+            <span>在此设备记住口令（保存在当前浏览器的 localStorage）</span>
+          </label>
+
+          <p id="lock-error" class="error-text" role="alert" hidden></p>
+
+          <div class="unlock-actions">
+            <button id="unlock-btn" type="submit" class="btn btn-primary">解锁并加载笔记</button>
+          </div>
+        </form>
+      </section>
+
+      <main id="workspace-section" class="workspace" hidden>
+        <section class="panel composer-panel" aria-labelledby="composer-heading">
+          <div class="section-head">
+            <h2 id="composer-heading">新建字符串 / 笔记</h2>
+            <span class="shortcut-hint">Ctrl / Cmd + Enter 快速保存</span>
+          </div>
+
+          <form id="create-form" class="composer-form">
+            <input
+              id="create-title"
+              type="text"
+              maxlength="200"
+              placeholder="标题（可选，例如：常用 SSH 命令 / 临时片段）"
+              aria-label="笔记标题"
+            />
+            <textarea
+              id="create-content"
+              rows="4"
+              maxlength="100000"
+              placeholder="在这里输入或粘贴任意字符串、命令、链接、JSON、备忘内容..."
+              aria-label="笔记内容"
+              required
+            ></textarea>
+            <div class="composer-footer">
+              <div class="composer-meta">
+                <label class="checkbox-row">
+                  <input id="create-pinned" type="checkbox" />
+                  <span>保存后置顶</span>
+                </label>
+                <span id="create-char-count" class="muted char-count">0 字符</span>
+              </div>
+              <button id="create-submit-btn" type="submit" class="btn btn-primary">
+                保存到云端
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="toolbar" aria-label="筛选和搜索">
+          <div class="search-wrap">
+            <input
+              id="search-input"
+              type="search"
+              placeholder="搜索标题或内容..."
+              aria-label="搜索笔记"
+            />
+          </div>
+          <div class="filter-group" role="group" aria-label="过滤选项">
+            <button
+              id="filter-all-btn"
+              type="button"
+              class="filter-pill is-active"
+              aria-pressed="true"
+            >
+              全部
+            </button>
+            <button
+              id="filter-pinned-btn"
+              type="button"
+              class="filter-pill"
+              aria-pressed="false"
+            >
+              仅看置顶
+            </button>
+          </div>
+          <span id="notes-count" class="muted notes-count">共 0 条</span>
+        </section>
+
+        <section id="notes-list" class="notes-list" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <script src="./notes-client.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
