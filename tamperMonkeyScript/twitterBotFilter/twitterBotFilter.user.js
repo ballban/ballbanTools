@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitter Bot Filter
 // @namespace    https://github.com/ballban/ballbanTools
-// @version      1.0.12
+// @version      1.0.13
 // @description  过滤 X/Twitter 推文内容和作者，一键拉黑用户
 // @author       ballban
 // @icon         https://abs.twimg.com/favicons/twitter.3.ico
@@ -891,14 +891,7 @@
       return;
     }
 
-    const accountBtn = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
-    if (accountBtn) {
-      const rect = accountBtn.getBoundingClientRect();
-      btn.style.position = "fixed";
-      btn.style.left = rect.left + "px";
-      btn.style.bottom = window.innerHeight - rect.top + 12 + "px";
-    }
-    // 如果找不到，保持 CSS 默认的 fixed 定位
+    // 未拖拽保存位置时，保持 CSS 默认的 fixed 定位
   }
 
   // ---- 4c. 设置面板 ----
@@ -1253,10 +1246,41 @@
   // 5. 推文处理模块
   // ============================================================
 
-  const TWEET_SELECTOR = 'article[data-testid="tweet"]';
+  const TWEET_SELECTOR = 'div[role="article"][data-href*="/status/"]';
+  const EMBEDDED_TWEET_SELECTOR = '[data-slot="embedded-tweet-frame"]';
+  const BLOCK_MENU_ITEM_SELECTOR = '[role="menuitem"][data-slot="xds-menu-item"]';
+  const BLOCK_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+  const BLOCK_CONFIRM_BUTTON_SELECTOR = '[role="dialog"] button, [role="alertdialog"] button';
+  const BLOCK_CONFIRM_LABEL_PATTERN = /^(?:block|ブロック|屏蔽|封鎖|차단)$/i;
   const COLLAPSED_ATTR = "data-tbf-collapsed";
   const tweetStates = new WeakMap();
   let blockInProgress = false;
+
+  function getTweetSection(tweetEl, suffix) {
+    const labelledBy = tweetEl.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      const sectionId = labelledBy.split(/\s+/).find((id) => id.endsWith(suffix));
+      if (sectionId) {
+        const section = document.getElementById(sectionId);
+        if (section && tweetEl.contains(section)) return section;
+      }
+    }
+    for (const el of tweetEl.querySelectorAll(`[id$="${suffix}"]`)) {
+      if (!el.closest(EMBEDDED_TWEET_SELECTOR)) return el;
+    }
+    return null;
+  }
+
+  function findMoreMenuButton(tweetEl) {
+    const buttons = tweetEl.querySelectorAll('button[data-slot="xds-menu-trigger"]');
+    for (const button of buttons) {
+      if (button.closest(EMBEDDED_TWEET_SELECTOR)) continue;
+      if (button.querySelector('use[href="#icon-more-dots-hor"], use[xlink\\:href="#icon-more-dots-hor"], svg[data-icon="icon-more-dots-hor"]')) {
+        return button;
+      }
+    }
+    return null;
+  }
 
   function matchesFilter(text, filters) {
     if (!text) return null;
@@ -1276,18 +1300,18 @@
   }
 
   function extractAuthorHandle(tweetEl) {
-    const userNameEl = tweetEl.querySelector('[data-testid="User-Name"]');
-    if (!userNameEl) return null;
+    const authorEl = getTweetSection(tweetEl, "-author");
+    if (!authorEl) return null;
     // 查找 @handle 链接
-    const links = userNameEl.querySelectorAll("a[href]");
+    const links = authorEl.querySelectorAll("a[href]");
     for (const link of links) {
       const href = link.getAttribute("href");
-      // 格式: /username 或 /username/status/...
-      const match = href.match(/^\/([A-Za-z0-9_]+)$/);
+      // 格式: /username
+      const match = href?.match(/^\/([A-Za-z0-9_]+)$/);
       if (match) return match[1];
     }
     // fallback: 查找以 @ 开头的文本
-    const spans = userNameEl.querySelectorAll("span");
+    const spans = authorEl.querySelectorAll("span");
     for (const span of spans) {
       const text = span.textContent.trim();
       if (text.startsWith("@")) return text.slice(1);
@@ -1300,10 +1324,10 @@
    * 显示名称中的 emoji 同样被渲染为 <img alt="emoji">，需要用 extractTextWithEmoji。
    */
   function extractAuthorDisplayName(tweetEl) {
-    const userNameEl = tweetEl.querySelector('[data-testid="User-Name"]');
-    if (!userNameEl) return null;
+    const authorEl = getTweetSection(tweetEl, "-author");
+    if (!authorEl) return null;
     // 显示名称在第一个 <a> 链接内
-    const firstLink = userNameEl.querySelector("a[href]");
+    const firstLink = authorEl.querySelector("a[href]");
     if (!firstLink) return null;
     return extractTextWithEmoji(firstLink);
   }
@@ -1330,7 +1354,7 @@
   }
 
   function extractTweetText(tweetEl) {
-    const textEl = tweetEl.querySelector('[data-testid="tweetText"]');
+    const textEl = getTweetSection(tweetEl, "-text");
     return textEl ? extractTextWithEmoji(textEl) : "";
   }
 
@@ -1341,9 +1365,9 @@
     const tweetText = extractTweetText(tweetEl);
     const authorHandle = extractAuthorHandle(tweetEl);
     const authorDisplayName = extractAuthorDisplayName(tweetEl);
-    const tweetUrl = tweetEl
-      .querySelector('[data-testid="User-Name"] a[href*="/status/"]')
-      ?.getAttribute("href");
+    const tweetUrl = tweetEl.getAttribute("data-href")
+      || getTweetSection(tweetEl, "-time")?.getAttribute("href")
+      || null;
     const previous = tweetStates.get(tweetEl);
 
     if (previous
@@ -1468,8 +1492,8 @@
     // 避免重复注入
     if (tweetEl.querySelector(".tbf-block-btn")) return true;
 
-    const caretBtn = tweetEl.querySelector('[data-testid="caret"]');
-    if (!caretBtn || !caretBtn.parentElement) return false;
+    const moreBtn = findMoreMenuButton(tweetEl);
+    if (!moreBtn || !moreBtn.parentElement) return false;
 
     const btn = document.createElement("button");
     btn.className = "tbf-block-btn";
@@ -1482,7 +1506,7 @@
       performBlock(tweetEl, btn);
     });
 
-    caretBtn.parentElement.insertBefore(btn, caretBtn);
+    moreBtn.parentElement.insertBefore(btn, moreBtn);
     return true;
   }
 
@@ -1515,29 +1539,32 @@
           throw new Error("推文已变化，已取消拉黑");
         }
       };
-      if (findVisibleElement('[role="dialog"], [data-testid="Dropdown"], [data-testid="block"], [data-testid="confirmationSheetConfirm"]')) {
+      if (findVisibleElement(`${BLOCK_DIALOG_SELECTOR}, [role="menu"], ${BLOCK_MENU_ITEM_SELECTOR}`)) {
         throw new Error("请先关闭当前菜单或确认框");
       }
 
       assertCurrentTarget();
-      const caret = tweetEl.querySelector('[data-testid="caret"]');
-      if (!caret) throw new Error("找不到推文菜单按钮");
-      caret.click();
+      const moreBtn = findMoreMenuButton(tweetEl);
+      if (!moreBtn) throw new Error("找不到推文菜单按钮");
+      moreBtn.click();
 
       const blockMenuItem = await waitForElement(
-        '[data-testid="block"]', 2000,
-        (element) => authorPattern.test(element.textContent),
+        BLOCK_MENU_ITEM_SELECTOR, 2000,
+        (element) =>
+          Boolean(element.querySelector('svg[data-icon="icon-block"], use[href="#icon-block"]'))
+          && authorPattern.test(element.textContent),
       );
       assertCurrentTarget();
       if (!blockMenuItem?.isConnected) throw new Error("找不到该作者的拉黑选项");
       blockMenuItem.click();
 
       const confirmBtn = await waitForElement(
-        '[data-testid="confirmationSheetConfirm"]', 2000,
+        BLOCK_CONFIRM_BUTTON_SELECTOR, 2000,
         (element) => {
-          const dialog = element.closest('[role="dialog"]')
-            || element.closest('[data-testid="confirmationSheetDialog"]');
-          return Boolean(dialog) && authorPattern.test(dialog.textContent);
+          const dialog = element.closest(BLOCK_DIALOG_SELECTOR);
+          return Boolean(dialog)
+            && authorPattern.test(dialog.textContent)
+            && BLOCK_CONFIRM_LABEL_PATTERN.test(element.textContent.trim());
         },
       );
       assertCurrentTarget();
@@ -1755,7 +1782,7 @@
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["href", "alt", "data-testid"],
+      attributeFilter: ["href", "alt", "data-href", "aria-labelledby"],
       subtree: true,
     });
   }
@@ -1839,15 +1866,6 @@
         togglePanel();
       }
     });
-
-    // 定期重试按钮定位（侧边栏可能延迟加载）
-    let posRetries = 0;
-    const posInterval = setInterval(() => {
-      positionFloatButton();
-      if (panelOpen) positionPanel();
-      posRetries++;
-      if (posRetries > 20) clearInterval(posInterval);
-    }, 1500);
 
     console.log("[Twitter Bot Filter] ✅ 脚本已加载");
   }
