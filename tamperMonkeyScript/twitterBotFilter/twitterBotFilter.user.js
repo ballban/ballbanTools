@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Twitter Bot Filter
 // @namespace    https://github.com/ballban/ballbanTools
-// @version      1.0.13
+// @version      1.0.14
 // @description  过滤 X/Twitter 推文内容和作者，一键拉黑用户
 // @author       ballban
 // @icon         https://abs.twimg.com/favicons/twitter.3.ico
@@ -1246,8 +1246,11 @@
   // 5. 推文处理模块
   // ============================================================
 
-  const TWEET_SELECTOR = 'div[role="article"][data-href*="/status/"]';
+  const REGULAR_TWEET_SELECTOR = 'div[role="article"][data-href*="/status/"]';
+  const TWEET_SELECTOR = `${REGULAR_TWEET_SELECTOR}, article`;
   const EMBEDDED_TWEET_SELECTOR = '[data-slot="embedded-tweet-frame"]';
+  const EXCLUDED_MAIN_POST_SCOPE = `${EMBEDDED_TWEET_SELECTOR}, [data-composer]`;
+  const STATUS_PATH_PATTERN = /^\/(?:[A-Za-z0-9_]+|i(?:\/web)?)\/status\/\d+$/;
   const BLOCK_MENU_ITEM_SELECTOR = '[role="menuitem"][data-slot="xds-menu-item"]';
   const BLOCK_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
   const BLOCK_CONFIRM_BUTTON_SELECTOR = '[role="dialog"] button, [role="alertdialog"] button';
@@ -1255,6 +1258,35 @@
   const COLLAPSED_ATTR = "data-tbf-collapsed";
   const tweetStates = new WeakMap();
   let blockInProgress = false;
+
+  function extractTweetUrl(tweetEl) {
+    const directUrl = tweetEl.getAttribute("data-href")
+      || getTweetSection(tweetEl, "-time")?.getAttribute("href");
+    if (directUrl) return directUrl;
+    const currentLink = tweetEl.querySelector('a[aria-current="page"][href*="/status/"]');
+    if (currentLink && !currentLink.closest(EXCLUDED_MAIN_POST_SCOPE)) {
+      const href = currentLink.getAttribute("href");
+      if (href && STATUS_PATH_PATTERN.test(href)) return href;
+    }
+    for (const link of tweetEl.querySelectorAll('a[href*="/status/"]')) {
+      if (link.closest(EXCLUDED_MAIN_POST_SCOPE)) continue;
+      const href = link.getAttribute("href");
+      if (href && STATUS_PATH_PATTERN.test(href)) return href;
+    }
+    return null;
+  }
+
+  function isMainPostElement(el) {
+    return el.matches("article")
+      && !el.closest(EMBEDDED_TWEET_SELECTOR)
+      && !el.parentElement?.closest(TWEET_SELECTOR)
+      && Boolean(extractTweetUrl(el));
+  }
+
+  function isSupportedTweet(el) {
+    return el.isConnected
+      && (el.matches(REGULAR_TWEET_SELECTOR) || isMainPostElement(el));
+  }
 
   function getTweetSection(tweetEl, suffix) {
     const labelledBy = tweetEl.getAttribute("aria-labelledby");
@@ -1274,10 +1306,22 @@
   function findMoreMenuButton(tweetEl) {
     const buttons = tweetEl.querySelectorAll('button[data-slot="xds-menu-trigger"]');
     for (const button of buttons) {
-      if (button.closest(EMBEDDED_TWEET_SELECTOR)) continue;
+      if (button.closest(EXCLUDED_MAIN_POST_SCOPE)) continue;
       if (button.querySelector('use[href="#icon-more-dots-hor"], use[xlink\\:href="#icon-more-dots-hor"], svg[data-icon="icon-more-dots-hor"]')) {
         return button;
       }
+    }
+    return null;
+  }
+
+  function getAuthorContainer(tweetEl) {
+    const authorEl = getTweetSection(tweetEl, "-author");
+    if (authorEl) return authorEl;
+    if (!isMainPostElement(tweetEl)) return null;
+    const moreBtn = findMoreMenuButton(tweetEl);
+    const headerRow = moreBtn?.parentElement?.parentElement;
+    if (headerRow && tweetEl.contains(headerRow)) {
+      return headerRow.querySelector("[data-anchor-to-hovered-child]") || headerRow;
     }
     return null;
   }
@@ -1300,7 +1344,7 @@
   }
 
   function extractAuthorHandle(tweetEl) {
-    const authorEl = getTweetSection(tweetEl, "-author");
+    const authorEl = getAuthorContainer(tweetEl);
     if (!authorEl) return null;
     // 查找 @handle 链接
     const links = authorEl.querySelectorAll("a[href]");
@@ -1324,12 +1368,14 @@
    * 显示名称中的 emoji 同样被渲染为 <img alt="emoji">，需要用 extractTextWithEmoji。
    */
   function extractAuthorDisplayName(tweetEl) {
-    const authorEl = getTweetSection(tweetEl, "-author");
+    const authorEl = getAuthorContainer(tweetEl);
     if (!authorEl) return null;
-    // 显示名称在第一个 <a> 链接内
-    const firstLink = authorEl.querySelector("a[href]");
-    if (!firstLink) return null;
-    return extractTextWithEmoji(firstLink);
+    // 跳过头像链接，读取第一个显示名称链接
+    for (const link of authorEl.querySelectorAll("a[href]")) {
+      if (link.querySelector(".x-avatar")) continue;
+      return extractTextWithEmoji(link);
+    }
+    return null;
   }
 
   /**
@@ -1355,23 +1401,29 @@
 
   function extractTweetText(tweetEl) {
     const textEl = getTweetSection(tweetEl, "-text");
-    return textEl ? extractTextWithEmoji(textEl) : "";
+    if (textEl) return extractTextWithEmoji(textEl);
+    if (!isMainPostElement(tweetEl)) return "";
+    for (const el of tweetEl.querySelectorAll("div.letterforms-chirp.whitespace-pre-wrap")) {
+      if (el.closest(EXCLUDED_MAIN_POST_SCOPE)) continue;
+      return extractTextWithEmoji(el);
+    }
+    return "";
   }
 
   function processTweet(tweetEl) {
-    if (!tweetEl.isConnected) return;
+    if (!isSupportedTweet(tweetEl)) return;
 
     const home = isHomePage();
+    const mainPost = isMainPostElement(tweetEl);
     const tweetText = extractTweetText(tweetEl);
     const authorHandle = extractAuthorHandle(tweetEl);
     const authorDisplayName = extractAuthorDisplayName(tweetEl);
-    const tweetUrl = tweetEl.getAttribute("data-href")
-      || getTweetSection(tweetEl, "-time")?.getAttribute("href")
-      || null;
+    const tweetUrl = extractTweetUrl(tweetEl);
     const previous = tweetStates.get(tweetEl);
 
     if (previous
       && previous.home === home
+      && previous.mainPost === mainPost
       && previous.tweetText === tweetText
       && previous.authorHandle === authorHandle
       && previous.authorDisplayName === authorDisplayName
@@ -1389,11 +1441,11 @@
 
     resetTweet(tweetEl);
     tweetStates.set(tweetEl, {
-      home, tweetText, authorHandle, authorDisplayName, tweetUrl, hint: null,
+      home, mainPost, tweetText, authorHandle, authorDisplayName, tweetUrl, hint: null,
     });
 
-    // 首页仅提供拉黑按钮；正文、作者或页面变化后重新判断过滤。
-    if (!home) {
+    // 首页与帖子详情页主贴仅提供拉黑按钮（主贴 <article> 内还包含回复输入框与排序栏）。
+    if (!home && !mainPost) {
       const contentMatch = matchesFilter(tweetText, loadFilters(STORAGE_KEYS.contentFilters));
       if (contentMatch) {
         collapseTweet(tweetEl, "内容规则", contentMatch);
